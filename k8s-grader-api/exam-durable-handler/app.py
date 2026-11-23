@@ -593,23 +593,46 @@ def finish_exam_reset(email, exam_code, game, task_id, state, manifest):
     state.session_data["$exam_cleanup_action"] = "reset"
     get_exam_service().task_repo.save(state)
     result = cleanup_exam_environment(email, exam_code, game, task_id, state, manifest)
-    if result.get("cleanup_failed"):
-        return result
+    cleanup_warning = bool(result.get("cleanup_failed"))
+    report_url = result.get("report_url", "")
+    if cleanup_warning:
+        logger.warning(
+            "Exam best-effort cleanup failed during reset for %s/%s (%s); releasing environment lock.",
+            game,
+            task_id,
+            email,
+        )
     if not get_exam_service().task_repo.delete(email, game, task_id):
         raise RuntimeError("Could not reset the question; environment remains reserved.")
     execution_guard_repo.release_environment(email, game, exam_code, task_id)
-    return {"state": state, "reset": True}
+    return {
+        "state": state,
+        "reset": True,
+        "cleanup_warning": cleanup_warning,
+        "report_url": report_url,
+    }
 
 
-def reset_response():
+def reset_response(cleanup_warning: bool = False, report_url: str = ""):
+    body = {
+        "status": "RESET",
+        "current_phase": None,
+        "total_points": 0,
+        "message": (
+            "Question left, but automatic cleanup failed. Check your cluster/kubectl proxy (:8001) and clean up any leftover resources manually if needed. Attempt history is preserved."
+            if cleanup_warning
+            else "Question left after cleanup. Choose a question to start again. Attempt history is preserved."
+        ),
+        "lifecycle": lifecycle_payload(),
+    }
+    if cleanup_warning:
+        body["cleanup_warning"] = True
+        if report_url:
+            body["report_url"] = report_url
     return {
         "statusCode": 200,
         "headers": cors_headers(),
-        "body": json.dumps({
-            "status": "RESET", "current_phase": None, "total_points": 0,
-            "message": "Question left after cleanup. Choose a question to start again. Attempt history is preserved.",
-            "lifecycle": lifecycle_payload(),
-        }),
+        "body": json.dumps(body),
     }
 
 
@@ -700,7 +723,10 @@ def handle_exam_reset(email: str, exam_code: str, game: Optional[str], task_id: 
     existing.session_data.update(session_data_from_access_config(access_config))
     manifest = TaskManifest.load(game, task_id)
     result = finish_exam_reset(email, exam_code, game, task_id, existing, manifest)
-    response = cleanup_failed_response(result) if result.get("cleanup_failed") else reset_response()
+    response = reset_response(
+        cleanup_warning=bool(result.get("cleanup_warning")),
+        report_url=result.get("report_url", ""),
+    )
     response = with_exam_overview(response, email, exam_code, game)
     broadcast_exam_response(email, exam_code, game, task_id, "reset", response)
     return response
@@ -741,7 +767,15 @@ def handle_exam_run(email: str, exam_code: str, game: Optional[str], task_id: Op
     if state.current_phase_id == "cleanup":
         completion_result = finish_exam_task(email, exam_code, game, task_id, state)
         if completion_result.get("reset"):
-            return with_exam_overview(reset_response(), email, exam_code, game)
+            return with_exam_overview(
+                reset_response(
+                    cleanup_warning=bool(completion_result.get("cleanup_warning")),
+                    report_url=completion_result.get("report_url", ""),
+                ),
+                email,
+                exam_code,
+                game,
+            )
         return with_exam_overview(
             task_completed_response(completion_result, ""), email, exam_code, game
         )

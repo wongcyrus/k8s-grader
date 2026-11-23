@@ -258,13 +258,11 @@ def test_preparation_owns_environment_during_student_work_and_reset_retries_clea
     assert rejected["active_environment"]["task_id"] == "task_a"
     assert exam.resources == {"task_a"}
     exam.failures["cleanup"] = 1
-    failed = exam.command("reset")
-    assert failed["cleanup_failed"]
-    assert failed["lifecycle"]["stage"] == "cleanup"
-    assert failed["active_environment"]["task_id"] == "task_a"
-    assert exam.repository.get("student", "game02", "task_a") is not None
-    assert exam.command("run")["status"] == "RESET"
-    assert exam.resources == set()
+    reset = exam.command("reset")
+    assert reset["status"] == "RESET"
+    assert reset["cleanup_warning"] is True
+    assert "automatic cleanup failed" in reset["message"]
+    assert reset["active_environment"] is None
     assert exam.repository.get("student", "game02", "task_a") is None
     assert exam.command("start", "task_b")["lifecycle"]["stage"] == "working"
 

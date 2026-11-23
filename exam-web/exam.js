@@ -685,6 +685,10 @@ function renderExamResponse(json, action = "") {
     lines.push("<p><strong>Cleanup:</strong> triggered automatically</p>");
   }
 
+  if (json.cleanup_warning) {
+    lines.push("<p><strong>Cleanup warning:</strong> Automatic cleanup did not complete. Check your cluster / <code>kubectl proxy</code> (<code>:8001</code>) and remove any leftover resources manually if needed.</p>");
+  }
+
   const normalizedMessage = typeof json.message === "string" ? json.message.trim() : "";
   const normalizedTaskDescription = typeof json.task_description === "string" ? json.task_description.trim() : "";
   if (normalizedMessage) {
