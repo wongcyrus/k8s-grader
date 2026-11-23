@@ -398,9 +398,8 @@ Detailed flow:
 2. load existing task state
 3. reject if not started
 4. reject if already completed
-5. persist the reset intent and run the manifest's cleanup phase
-6. only after cleanup succeeds, delete task state, release environment ownership,
-   and return `RESET`; failures stay at `cleanup` and offer **Retry cleanup**
+5. persist the reset intent and run the manifest's cleanup phase (best-effort)
+6. delete task state, release environment ownership, and return `RESET`; if cleanup failed, log a warning and include `cleanup_warning: true`, a warning message, and `report_url` (when available) so the student can inspect/clean leftover cluster resources without remaining locked out
 7. broadcast to WebSocket subscribers after releasing the execution lease
 
 Important behavior:
@@ -409,7 +408,7 @@ Important behavior:
 - records history remains in `TestRecordTable`
 - reset does **not** auto-start the task again
 - the next **Start** recreates the state with deterministic per-student `session_data`
-- retrying failed reset cleanup returns `RESET`, not `COMPLETED`, and preserves history
+- a `RESET` with `cleanup_warning: true` still releases environment ownership and preserves history
 
 ## 7.3 `run`
 

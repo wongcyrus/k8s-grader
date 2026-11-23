@@ -161,11 +161,9 @@ To change questions before finishing:
 Cancelling the confirmation does nothing. Leaving is **not a pause**: current
 progress and task marks are reset, although saved attempt history is preserved.
 
-If cleanup fails, the question remains reserved. Use **Retry cleanup** after
-addressing the reported problem. A retry of leave-cleanup still finishes the
-leave/reset operation; it does not turn it into a completed answer.
-Cleanup retries do not rerun grading. Contact your instructor if credentials
-expire or cleanup cannot succeed; do not try to bypass the lock with another tab.
+If automatic cleanup fails during **Leave question and clean up**, the question is still left and unlocked so you can continue the exam, and the response displays a **Cleanup warning** with a link to the test report (`Open test report`). Check your cluster / `kubectl proxy` (`:8001`) and remove any leftover resources manually if needed before starting another question.
+
+(If cleanup fails after a completed or attempts-exhausted answer, the question remains reserved—use **Retry cleanup** after addressing the reported problem, or contact your instructor if credentials expire.)
 
 ## 6. Button reference
 

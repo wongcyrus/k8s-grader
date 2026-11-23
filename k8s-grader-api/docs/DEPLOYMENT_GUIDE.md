@@ -432,8 +432,8 @@ python scripts/reset_task_stage.py ... --apply
 ## Student Reset Logic (Exam UI)
 
 - Student reset requires explicit confirmation in UI.
-- **Leave question and clean up** runs cleanup before deleting current task state.
-  Failure preserves ownership and exposes **Retry cleanup**; success permits question selection or restart.
+- **Leave question and clean up** runs best-effort cleanup before deleting current task state and releasing environment ownership.
+  If automatic cleanup fails, the reset still succeeds (`RESET` with `cleanup_warning: true`) and surfaces a warning message + report link so the student is not locked out and can clean leftover resources manually if needed. (Completion/exhaustion cleanup failures still preserve ownership and expose **Retry cleanup**.)
 - Reset is allowed only when task status is:
   - `in_progress`
   - `abandoned`
