@@ -7,7 +7,10 @@ from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from common.models.task_state import TaskStatus
+import pytest
+
+from common.models.task_state import TaskState, TaskStatus
+from common.services.task_service import TaskService
 
 
 MODULE_NAME = "game_command_app"
@@ -138,6 +141,17 @@ def _state(task_id: str, current_phase: str | None, total_points: int = 0):
     failed_phase.report_url = "https://report.example"
     state.get_phase_state.return_value = failed_phase
     return state
+
+
+def _progress(current_task, *, state=None, score=0, completed=(), skipped=()):
+    return SimpleNamespace(
+        current_task=current_task,
+        states_by_task={current_task: state} if state else {},
+        total_score=score,
+        completed_tasks=list(completed),
+        skipped_tasks=list(skipped),
+        replace_state=Mock(),
+    )
 
 
 def test_execute_game_command_dispatches_status():
@@ -300,16 +314,12 @@ def test_status_action_returns_completed_when_all_tasks_finished():
     module = load_module()
 
     with patch.object(module, "task_service") as mock_task_service:
-        mock_task_service.get_total_score.return_value = 12
-        mock_task_service.get_completed_tasks.return_value = ["01_task", "02_task"]
-        mock_task_service.get_skipped_tasks.return_value = ["03_task"]
-        mock_task_service.get_current_task.return_value = None
+        mock_task_service.get_game_progress.return_value = _progress(
+            None, score=12, completed=["01_task", "02_task"], skipped=["03_task"]
+        )
         payload = module._build_game_status_payload("student@example.com", "game01")
 
-    mock_task_service.get_total_score.assert_called_once_with("student@example.com", "game01", mode="exercise")
-    mock_task_service.get_completed_tasks.assert_called_once_with("student@example.com", "game01", mode="exercise")
-    mock_task_service.get_skipped_tasks.assert_called_once_with("student@example.com", "game01", mode="exercise")
-    mock_task_service.get_current_task.assert_called_once_with("student@example.com", "game01", mode="exercise")
+    mock_task_service.get_game_progress.assert_called_once_with("student@example.com", "game01", mode="exercise")
     assert payload["status"] == "COMPLETED"
     assert payload["progress"] == 1.0
     assert payload["total_score"] == 12
@@ -330,11 +340,9 @@ def test_status_payload_includes_exact_estimates_when_present():
              "estimated_remaining_task_seconds": 22.83,
              "estimated_task_seconds": 54.2,
          }):
-        mock_task_service.get_total_score.return_value = 9
-        mock_task_service.get_completed_tasks.return_value = ["01_task", "02_task"]
-        mock_task_service.get_skipped_tasks.return_value = ["03_task"]
-        mock_task_service.get_current_task.return_value = "03_task"
-        mock_task_service.task_repo.get.return_value = state
+        mock_task_service.get_game_progress.return_value = _progress(
+            "03_task", state=state, score=9, completed=["01_task", "02_task"], skipped=["03_task"]
+        )
         payload = module._build_game_status_payload("student@example.com", "game01")
 
     assert payload["estimated_phase_seconds"] == 21.37
@@ -350,11 +358,7 @@ def test_status_action_renders_not_started_manifest_with_generated_session():
     with patch.object(module, "task_service") as mock_task_service, \
          patch.object(module.TaskManifest, "load", return_value=manifest), \
          patch.object(module, "generate_session", return_value={"namespace": "student-ns"}):
-        mock_task_service.get_total_score.return_value = 0
-        mock_task_service.get_completed_tasks.return_value = []
-        mock_task_service.get_skipped_tasks.return_value = []
-        mock_task_service.get_current_task.return_value = "02_create_namespace"
-        mock_task_service.task_repo.get.return_value = None
+        mock_task_service.get_game_progress.return_value = _progress("02_create_namespace")
         payload = module._build_game_status_payload("student@example.com", "game01")
 
     assert payload["status"] == "NOT_STARTED"
@@ -369,11 +373,9 @@ def test_status_action_redirects_stale_check_snapshot_back_to_challenge():
 
     with patch.object(module, "task_service") as mock_task_service, \
          patch.object(module.TaskManifest, "load", return_value=manifest):
-        mock_task_service.get_total_score.return_value = 9
-        mock_task_service.get_completed_tasks.return_value = ["01_task", "02_task"]
-        mock_task_service.get_skipped_tasks.return_value = ["03_task"]
-        mock_task_service.get_current_task.return_value = "01_task"
-        mock_task_service.task_repo.get.return_value = state
+        mock_task_service.get_game_progress.return_value = _progress(
+            "01_task", state=state, score=9, completed=["01_task", "02_task"], skipped=["03_task"]
+        )
         payload = module._build_game_status_payload("student@example.com", "game01")
 
     assert payload["status"] == "IN_PROGRESS"
@@ -400,11 +402,9 @@ def test_status_action_skips_answer_phase_to_challenge():
 
     with patch.object(module, "task_service") as mock_task_service, \
          patch.object(module.TaskManifest, "load", return_value=manifest):
-        mock_task_service.get_total_score.return_value = 4
-        mock_task_service.get_completed_tasks.return_value = ["01_task"]
-        mock_task_service.get_skipped_tasks.return_value = ["02_task"]
-        mock_task_service.get_current_task.return_value = "01_task"
-        mock_task_service.task_repo.get.return_value = state
+        mock_task_service.get_game_progress.return_value = _progress(
+            "01_task", state=state, score=4, completed=["01_task"], skipped=["02_task"]
+        )
         payload = module._build_game_status_payload("student@example.com", "game01")
 
     answer_phase_state.mark_passed.assert_called_once_with("", 0)
@@ -679,9 +679,22 @@ def test_doom_talk_executes_check_when_task_has_no_challenge_phase():
 def test_skip_action_marks_task_skipped_and_returns_updated_status():
     module = load_module()
 
-    with patch.object(module, "task_service") as mock_task_service, \
-         patch.object(module, "_build_game_status_payload", return_value={"status": "NOT_STARTED", "total_score": 5, "completed_tasks": ["01_task"], "skipped_tasks": ["02_task"]}) as mock_status:
-        mock_task_service.get_current_task.return_value = "01_task"
+    with patch.object(module, "task_service") as mock_task_service, patch.object(
+        module,
+        "_build_game_status_payload",
+        return_value={
+            "status": "NOT_STARTED",
+            "task_id": "02_task",
+            "message": "Next task instructions",
+            "total_score": 5,
+            "completed_tasks": ["01_task"],
+            "skipped_tasks": ["02_task"],
+        },
+    ) as mock_status:
+        progress = _progress("01_task")
+        mock_task_service.get_game_progress.return_value = progress
+        skipped_state = _state("01_task", None)
+        mock_task_service.skip_task.return_value = {"state": skipped_state}
 
         result = module.execute_game_command(
             "skip",
@@ -692,11 +705,132 @@ def test_skip_action_marks_task_skipped_and_returns_updated_status():
             "conn-1",
         )
 
-    mock_task_service.get_current_task.assert_called_once_with("student@example.com", "game01", mode="exercise")
+    mock_task_service.get_game_progress.assert_called_once_with("student@example.com", "game01", mode="exercise")
     mock_task_service.skip_task.assert_called_once_with("student@example.com", "game01", "01_task")
-    mock_status.assert_called_once_with("student@example.com", "game01")
+    progress.replace_state.assert_called_once_with(skipped_state)
+    mock_status.assert_called_once_with("student@example.com", "game01", progress=progress)
     assert result["skipped_task"] == "01_task"
     assert result["message"] == "Skipped 01_task."
+    assert result["task_description"] == "Next task instructions"
+
+
+def test_skip_reports_success_when_next_status_lookup_fails():
+    module = load_module()
+    with patch.object(module, "task_service") as service, \
+         patch.object(module, "_build_game_status_payload", side_effect=RuntimeError("lookup failed")):
+        service.get_game_progress.return_value = _progress("01_task")
+        service.skip_task.return_value = {"state": _state("01_task", None)}
+        result = module._handle_game_skip("student@example.com", "game01")
+
+    service.skip_task.assert_called_once_with("student@example.com", "game01", "01_task")
+    assert result["status"] == "ERROR"
+    assert result["skipped_task"] == "01_task"
+    assert "Skipped 01_task" in result["message"]
+    assert "Check total score before using Skip again" in result["message"]
+
+
+@pytest.mark.parametrize("action", ["status", "skip"])
+def test_status_and_skip_reuse_one_progress_snapshot(action):
+    module = load_module()
+    repo = Mock()
+    finished = TaskState(
+        email="student@example.com", game="game01", task_id="01_task",
+        npc="portal", status=TaskStatus.COMPLETED, current_phase_id=None, total_points=10,
+    )
+    current = TaskState(
+        email="student@example.com", game="game01", task_id="02_task",
+        npc="portal", status=TaskStatus.IN_PROGRESS, current_phase_id="challenge", total_points=7,
+    )
+    repo.list_by_game.return_value = [finished, current]
+    repo.get.return_value = current
+    repo.save.return_value = True
+    service = TaskService(repo, Mock(), Mock())
+    with patch.object(module, "task_service", service), \
+         patch("common.pytest.get_tasks", return_value=["01_task", "02_task", "03_task"]) as catalog, \
+         patch.object(module.TaskManifest, "load", return_value=FakeManifest()), \
+         patch.object(module, "generate_session", return_value={"target": "namespace"}), \
+         patch.object(current, "calculate_progress", return_value=0.5), \
+         patch.object(module, "_attach_exact_estimates", side_effect=lambda payload, *args: payload):
+        result = module.execute_game_command(action, "student@example.com", "game01", "", "https://example", "conn-1")
+
+    catalog.assert_called_once_with("game01")
+    repo.list_by_game.assert_called_once_with("student@example.com", "game01")
+    assert result["completed_tasks"] == ["01_task"]
+    if action == "status":
+        repo.get.assert_not_called()
+        assert result["task_id"] == "02_task"
+        assert result["total_score"] == 17
+        assert result["skipped_tasks"] == []
+    else:
+        repo.get.assert_called_once_with("student@example.com", "game01", "02_task")
+        assert result["task_id"] == "03_task"
+        assert result["total_score"] == 10
+        assert result["skipped_tasks"] == ["02_task"]
+        assert result["task_description"] == "Solve namespace"
+
+
+def test_skipping_last_task_completes_without_rereading_progress():
+    module = load_module()
+    repo = Mock()
+    current = TaskState(
+        email="student@example.com", game="game01", task_id="01_task",
+        npc="portal", status=TaskStatus.IN_PROGRESS, current_phase_id="check", total_points=7,
+    )
+    repo.list_by_game.return_value = [current]
+    repo.get.return_value = current
+    repo.save.return_value = True
+    service = TaskService(repo, Mock(), Mock())
+    with patch.object(module, "task_service", service), \
+         patch("common.pytest.get_tasks", return_value=["01_task"]) as catalog:
+        result = module._handle_game_skip("student@example.com", "game01")
+
+    catalog.assert_called_once_with("game01")
+    repo.list_by_game.assert_called_once_with("student@example.com", "game01")
+    assert result["status"] == "COMPLETED"
+    assert result["skipped_tasks"] == ["01_task"]
+    assert result["total_score"] == 0
+
+
+def test_skipping_unstarted_task_adds_it_to_the_snapshot():
+    module = load_module()
+    repo = Mock()
+    repo.list_by_game.return_value = []
+    repo.get.return_value = None
+    repo.save.return_value = True
+    service = TaskService(repo, Mock(), Mock())
+    with patch.object(module, "task_service", service), \
+         patch("common.pytest.get_tasks", return_value=["01_task", "02_task"]) as catalog, \
+         patch.object(module.TaskManifest, "load", return_value=FakeManifest()), \
+         patch.object(module, "generate_session", return_value={"target": "namespace"}), \
+         patch.object(module, "_attach_exact_estimates", side_effect=lambda payload, *args: payload):
+        result = module._handle_game_skip("student@example.com", "game01")
+
+    catalog.assert_called_once_with("game01")
+    repo.list_by_game.assert_called_once_with("student@example.com", "game01")
+    assert result["status"] == "NOT_STARTED"
+    assert result["task_id"] == "02_task"
+    assert result["skipped_tasks"] == ["01_task"]
+    assert result["task_description"] == "Solve namespace"
+
+
+def test_lookup_failure_returns_error_not_completion():
+    module = load_module()
+    event = {
+        "connection_id": "conn-1",
+        "connection_endpoint": "https://example.com",
+        "action": "status",
+        "email": "student@example.com",
+        "game": "game01",
+    }
+    with patch.object(module, "task_service") as service, \
+         patch.object(module, "execute_game_command_step", side_effect=module.execute_game_command), \
+         patch.object(module, "_push_game_update") as push:
+        service.get_game_progress.side_effect = RuntimeError("Unable to load exercise progress. Please try again.")
+        module.lambda_handler(event, StubContext())
+
+    payload = push.call_args.args[3]
+    assert payload["status"] == "ERROR"
+    assert payload["message"] == "Unable to load exercise progress. Please try again."
 
 
 def test_reset_action_resets_current_task_and_returns_not_started_payload():

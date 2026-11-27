@@ -237,14 +237,18 @@ The system uses a state machine pattern for explicit state transitions:
 ```
 NOT_STARTED → IN_PROGRESS → COMPLETED
                     ↓
-                 FAILED
+                ABANDONED
 ```
 
 Each phase tracks:
-- Execution status (pending/running/passed/failed)
+- Execution status (`PENDING`, `RUNNING`, `PASSED`, or `FAILED`)
 - Attempt count and retry limits
 - Test results and reports
 - Points earned
+
+`FAILED` is a phase/result status, not a task status. See
+[docs/GAME_LOGIC.md](docs/GAME_LOGIC.md#exercise-task-state-and-progression) for
+exercise retries, skips, resets, and lookup errors.
 
 ### Runtime Entry Points
 

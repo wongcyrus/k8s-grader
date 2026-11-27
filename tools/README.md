@@ -20,6 +20,15 @@ pip install -r tools/requirements.txt
 
 ## Available Tools
 
+### Export teacher marks
+
+Export the deployed grader's teacher-dashboard mark rows to a protected CSV:
+
+```bash
+python tools/export_teacher_marks.py k8s-grader-api-exam --region us-east-1
+python tools/export_teacher_marks.py k8s-grader-api-dev --region us-east-1 --output reports/dev-marks.csv
+```
+
 ### 1. reset_game.py
 
 Reset game state by clearing DynamoDB tables. Useful for testing or resetting player progress.

@@ -136,8 +136,12 @@ Manages task lifecycle:
 ```
 NOT_STARTED → IN_PROGRESS → COMPLETED
                     ↓
-                 FAILED
+                ABANDONED
 ```
+
+`FAILED` describes a phase or response, not a task status. For exercise
+progression and skip behavior, see
+[GAME_LOGIC.md](GAME_LOGIC.md#exercise-task-state-and-progression).
 
 ### Runtime Endpoints
 

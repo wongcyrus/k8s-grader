@@ -1,6 +1,7 @@
 """Task service for high-level task management"""
 # DEPLOYMENT: 2026-02-02 - Bug fix: pass state to complete_task to avoid eventual consistency
 from typing import Optional, Dict, Any
+from dataclasses import dataclass
 import logging
 
 from common.models.task_manifest import TaskManifest
@@ -13,6 +14,49 @@ from common.status import TestResult
 from common.task_sources import ACCESSIBLE_EXERCISE_TASK_SOURCE, is_interactive_task_source
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class GameProgress:
+    task_ids: list[str]
+    states: list[TaskState]
+
+    @property
+    def states_by_task(self) -> dict[str, TaskState]:
+        return {state.task_id: state for state in self.states}
+
+    @property
+    def current_task(self) -> Optional[str]:
+        completed = {
+            state.task_id for state in self.states if state.status == TaskStatus.COMPLETED
+        }
+        return next((task_id for task_id in self.task_ids if task_id not in completed), None)
+
+    @property
+    def completed_tasks(self) -> list[str]:
+        states = self.states_by_task
+        return [
+            task_id for task_id in self.task_ids
+            if task_id in states and states[task_id].status == TaskStatus.COMPLETED
+            and not getattr(states[task_id], "skipped", False)
+        ]
+
+    @property
+    def skipped_tasks(self) -> list[str]:
+        states = self.states_by_task
+        return [
+            task_id for task_id in self.task_ids
+            if task_id in states and states[task_id].status == TaskStatus.COMPLETED
+            and getattr(states[task_id], "skipped", False)
+        ]
+
+    @property
+    def total_score(self) -> int:
+        return sum(int(getattr(state, "total_points", 0) or 0) for state in self.states)
+
+    def replace_state(self, state: TaskState) -> None:
+        self.states = [item for item in self.states if item.task_id != state.task_id]
+        self.states.append(state)
 
 
 class TaskService:
@@ -50,38 +94,24 @@ class TaskService:
             if (getattr(state, "mode", "exercise") or "exercise") == mode
         ]
     
-    def get_current_task(self, email: str, game: str, mode: Optional[str] = None) -> Optional[str]:
-        """
-        Get the first incomplete task for a user
-        
-        Args:
-            email: User email
-            game: Game identifier
-            mode: Optional task mode filter
-            
-        Returns:
-            Task ID or None if all complete
-        """
+    def get_game_progress(self, email: str, game: str, mode: Optional[str] = None) -> GameProgress:
+        """Load a task catalog and a consistent snapshot of saved progress."""
         try:
             from common.pytest import get_tasks
-            
-            # Get all tasks for game
+
             all_tasks = get_tasks(game)
-            completed = {
-                state.task_id
-                for state in self._list_game_states(email, game, mode=mode)
-                if state.status == TaskStatus.COMPLETED
-            }
-            
-            # Find first incomplete
-            for task_id in all_tasks:
-                if task_id not in completed:
-                    return task_id
-            
-            return None
+            if not all_tasks:
+                raise ValueError("Game task catalog is empty")
+            return GameProgress(all_tasks, self._list_game_states(email, game, mode=mode))
         except Exception as e:
-            logger.error(f"Failed to get current task: {e}")
-            return None
+            logger.exception("Failed to get current task")
+            raise RuntimeError(
+                "Unable to load exercise progress. Please try again."
+            ) from e
+
+    def get_current_task(self, email: str, game: str, mode: Optional[str] = None) -> Optional[str]:
+        """Return the first incomplete task, or None if all are complete."""
+        return self.get_game_progress(email, game, mode=mode).current_task
 
     def get_completed_tasks(self, email: str, game: str, mode: Optional[str] = None) -> list[str]:
         """
@@ -182,7 +212,10 @@ class TaskService:
         state.skipped = True
         state.current_phase_id = None
         state.mark_completed()
-        self.task_repo.save(state)
+        if not self.task_repo.save(state):
+            raise RuntimeError(
+                "Could not confirm the skip. Check total score before using Skip again."
+            )
 
         if self._uses_npc_assignment(state):
             self.npc_repo.clear_assignment(email, game)

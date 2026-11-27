@@ -33,6 +33,31 @@ def test_task_history_reads_all_query_pages(dynamodb_tables, sample_task_state):
     assert [state.task_id for state in states] == ["task0", "task1", "task2"]
 
 
+def test_game_states_read_all_pages_consistently(dynamodb_tables, sample_task_state):
+    repo = TaskStateRepository()
+    for index in range(3):
+        sample_task_state.task_id = f"task{index}"
+        assert repo.save(sample_task_state)
+    query = repo.table.query
+    with patch.object(repo.table, "query", side_effect=lambda **kwargs: query(Limit=1, **kwargs)) as mocked:
+        states = repo.list_by_game(sample_task_state.email, sample_task_state.game)
+
+    assert [state.task_id for state in states] == ["task0", "task1", "task2"]
+    assert len(mocked.call_args_list) == 3
+    assert all(call.kwargs["ConsistentRead"] is True for call in mocked.call_args_list)
+
+
+def test_game_states_propagate_later_page_failure():
+    repo = TaskStateRepository()
+    repo._table = Mock()
+    repo._table.query.side_effect = [
+        {"Items": [], "LastEvaluatedKey": {"email": "student", "gameTask": "game01#task"}},
+        RuntimeError("Read failed"),
+    ]
+    with pytest.raises(RuntimeError, match="Read failed"):
+        repo.list_by_game("student", "game01")
+
+
 def test_report_history_reads_and_filters_all_query_pages(dynamodb_tables):
     repo = RecordRepository()
     repo.table.meta.client.create_table(

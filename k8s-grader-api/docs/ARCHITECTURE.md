@@ -76,7 +76,8 @@ Game mode uses its own WebSocket + durable Lambda path:
 
 - `game-ws-handler/app.py` queues `talk` and `status` actions with rate limiting (2-second cooldown) and execution guard locks (3-minute TTL).
 - `game-command-handler/app.py` runs the durable task flow and handles `npc = "doom"` (`DOOM_TASK_SOURCE`).
-- `DOOM_TASK_SOURCE` bypasses RPG single-NPC assignment locks and `max_attempts` lockout (`_counts_attempts`), allowing infinite in-game retries.
+- `DOOM_TASK_SOURCE` bypasses NPC access validation and attempt counting
+  (`_counts_attempts`); task assignment and other phase validation still apply.
 - `_build_game_status_payload()` renders Jinja2 template variables (e.g. `{{ namespace }}`) for `NOT_STARTED` tasks so task instructions display rendered parameters prior to execution.
 - The Doom 3D engine client (`Doom.tsx`) consumes pushed `game_status` messages, manages pointer lock / input clearing (`clearInputs()`), and automatically re-opens overlays when background checks finish over WebSocket.
 
@@ -134,17 +135,17 @@ Task execution follows a state machine pattern:
 ```
 NOT_STARTED → IN_PROGRESS → COMPLETED
                     ↓
-                 FAILED
+                ABANDONED
 ```
 
-**Phase States:**
-```
-PENDING → RUNNING → PASSED
-              ↓
-           FAILED (with retry)
-```
+The phase statuses are `PENDING`, `RUNNING`, `PASSED`, and `FAILED`. The
+state machine records passed or failed phase results; the game handler's
+`RUNNING` message is an execution update, not proof that a `RUNNING` phase
+status was persisted. `FAILED` is not a task status.
 
-See `common/state_machine/task_state_machine.py` for implementation.
+See [GAME_LOGIC.md](GAME_LOGIC.md#exercise-task-state-and-progression) for
+exercise-specific selection, retries, skips, resets, and errors, and
+`common/state_machine/task_state_machine.py` for the implementation.
 
 ### 4. Domain Models
 

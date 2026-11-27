@@ -79,6 +79,21 @@ class TestTaskService:
             
             assert current is None
 
+    @pytest.mark.parametrize("catalog", [[], RuntimeError("catalog unavailable")])
+    def test_get_current_task_rejects_unavailable_or_empty_catalog(self, task_service, catalog):
+        if isinstance(catalog, Exception):
+            mock_catalog = patch('common.pytest.get_tasks', side_effect=catalog)
+        else:
+            mock_catalog = patch('common.pytest.get_tasks', return_value=catalog)
+        with mock_catalog, pytest.raises(RuntimeError, match="Unable to load exercise progress"):
+            task_service.get_current_task('user@test.com', 'game01')
+
+    def test_get_current_task_rejects_state_read_failure(self, task_service):
+        with patch('common.pytest.get_tasks', return_value=['01_task']), \
+             patch.object(task_service.task_repo, 'list_by_game', side_effect=RuntimeError("read failed")), \
+             pytest.raises(RuntimeError, match="Unable to load exercise progress"):
+            task_service.get_current_task('user@test.com', 'game01')
+
     def test_get_total_score_sums_saved_task_points(self, task_service):
         for task_id, points, status in [
             ('01_task', 2, TaskStatus.COMPLETED),
@@ -215,6 +230,11 @@ class TestTaskService:
         assert saved.total_points == 0
         assert saved.skipped is True
         assert saved.current_phase_id is None
+
+    def test_skip_task_reports_unconfirmed_save(self, task_service):
+        with patch.object(task_service.task_repo, 'save', return_value=False), \
+             pytest.raises(RuntimeError, match="Check total score before using Skip again"):
+            task_service.skip_task('user@test.com', 'game01', '01_task')
 
     def test_reset_task_deletes_state_and_clears_assignment(self, task_service):
         state = TaskState(

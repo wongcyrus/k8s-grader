@@ -209,14 +209,22 @@ class TaskStateRepository:
         from common.models.task_state import TaskState
 
         try:
-            response = self.table.query(
-                KeyConditionExpression=Key('email').eq(email) & Key('gameTask').begins_with(f"{game}#")
-            )
-            items = response.get('Items', [])
+            query = {
+                'KeyConditionExpression': Key('email').eq(email) & Key('gameTask').begins_with(f"{game}#"),
+                'ConsistentRead': True,
+            }
+            items = []
+            while True:
+                response = self.table.query(**query)
+                items.extend(response.get('Items', []))
+                last_key = response.get('LastEvaluatedKey')
+                if not last_key:
+                    break
+                query['ExclusiveStartKey'] = last_key
             return [TaskState.from_dict(item) for item in items]
-        except Exception as e:
-            logger.error(f"Failed to list task states for game: {e}")
-            return []
+        except Exception:
+            logger.exception("Failed to list task states for game")
+            raise
 
     def delete_states(self, email: str, game: str, task_ids: List[str]) -> int:
         """

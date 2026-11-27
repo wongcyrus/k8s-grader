@@ -46,9 +46,14 @@ k8s-game-rule/tests/game01/
 | `test_file` | string | ✅ | - | Python test file name |
 | `required` | boolean | ❌ | true | Must pass to continue |
 | `auto_run` | boolean | ❌ | false | Run automatically (typically cleanup) |
+| `count_attempts` | boolean | ❌ | true | Whether failed executions count toward the retry limit |
 | `timeout_seconds` | number | ❌ | 30 | Test execution timeout |
-| `max_attempts` | number | ❌ | 3 | Maximum retry attempts |
+| `max_attempts` | number | ❌ | 3 | Maximum counted failed attempts |
 | `points` | number | ❌ | 0 | Points awarded for passing |
+
+The `doom` and `hkzero` interactive sources do not count attempts even when
+`count_attempts` is enabled. Other sources can be blocked once counted
+failures reach the limit; see [GAME_LOGIC.md](GAME_LOGIC.md#exercise-task-state-and-progression).
 
 ## Phase Types
 

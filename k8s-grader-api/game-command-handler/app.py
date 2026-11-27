@@ -19,7 +19,7 @@ from common.models.task_manifest import TaskManifest
 from common.models.task_state import TaskStatus
 from common.session import generate_session
 from common.services.task_phase_estimate_service import TaskPhaseEstimateService
-from common.services.task_service import TaskService
+from common.services.task_service import GameProgress, TaskService
 from common.state_machine.task_state_machine import TaskStateMachine
 from common.status import TestResult
 from common.task_sources import (
@@ -464,12 +464,29 @@ def _task_abandoned_payload(abandon_result: Dict[str, Any], report_url: str) -> 
 
 
 def _handle_game_skip(email: str, game: str) -> Dict[str, Any]:
-    current_task = task_service.get_current_task(email, game, mode="exercise")
+    progress = task_service.get_game_progress(email, game, mode="exercise")
+    current_task = progress.current_task
     if not current_task:
-        return _build_game_status_payload(email, game)
+        return _build_game_status_payload(email, game, progress=progress)
 
-    task_service.skip_task(email, game, current_task)
-    payload = _build_game_status_payload(email, game)
+    result = task_service.skip_task(email, game, current_task)
+    try:
+        progress.replace_state(result["state"])
+        payload = _build_game_status_payload(email, game, progress=progress)
+    except Exception:
+        logger.exception("Failed to load exercise progress after skipping task")
+        payload = _error_payload(
+            f"Skipped {current_task}, but the next task could not be loaded. "
+            "Check total score before using Skip again."
+        )
+        payload["skipped_task"] = current_task
+        return payload
+    if (
+        payload.get("status") == "NOT_STARTED"
+        and payload.get("message")
+        and not payload.get("task_description")
+    ):
+        payload["task_description"] = payload["message"]
     payload["message"] = f"Skipped {current_task}."
     payload["skipped_task"] = current_task
     return payload
@@ -537,11 +554,15 @@ def _handle_game_reset_all(email: str, game: str) -> Dict[str, Any]:
     return payload
 
 
-def _build_game_status_payload(email: str, game: str) -> Dict[str, Any]:
-    total_score = task_service.get_total_score(email, game, mode="exercise")
-    completed_tasks = task_service.get_completed_tasks(email, game, mode="exercise")
-    skipped_tasks = task_service.get_skipped_tasks(email, game, mode="exercise")
-    current_task = task_service.get_current_task(email, game, mode="exercise")
+def _build_game_status_payload(
+    email: str, game: str, *, progress: Optional[GameProgress] = None
+) -> Dict[str, Any]:
+    if progress is None:
+        progress = task_service.get_game_progress(email, game, mode="exercise")
+    total_score = progress.total_score
+    completed_tasks = progress.completed_tasks
+    skipped_tasks = progress.skipped_tasks
+    current_task = progress.current_task
     if not current_task:
         return {
             "status": "COMPLETED",
@@ -553,7 +574,7 @@ def _build_game_status_payload(email: str, game: str) -> Dict[str, Any]:
             "next_game_phrase": "",
         }
 
-    state = task_service.task_repo.get(email, game, current_task)
+    state = progress.states_by_task.get(current_task)
     if not state:
         manifest = TaskManifest.load(game, current_task)
         session_data = generate_session(email, game, current_task)
