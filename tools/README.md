@@ -29,6 +29,18 @@ python tools/export_teacher_marks.py k8s-grader-api-exam --region us-east-1
 python tools/export_teacher_marks.py k8s-grader-api-dev --region us-east-1 --output reports/dev-marks.csv
 ```
 
+For individual task marks instead of student totals:
+
+```bash
+python tools/export_teacher_marks.py k8s-grader-api-exam --region us-east-1 --per-task
+```
+
+This writes one row per student/game/exam/task with its score, status, skipped
+flag, current phase, and last activity. Allowed exam tasks without saved progress
+are included as `NOT_STARTED` with zero marks. Only registered accounts are
+included, as in the summary export. Output defaults to
+`reports/teacher-task-marks-<stack>-<timestamp>.csv`.
+
 ### 1. reset_game.py
 
 Reset game state by clearing DynamoDB tables. Useful for testing or resetting player progress.
